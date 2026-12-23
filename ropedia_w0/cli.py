@@ -34,7 +34,9 @@ from ropedia_w0.models.wan_video_dit import WanModel
 
 # Per-model settings of the released checkpoints.
 MODELS = {
-    "5b": dict(camera_in_dim=96, skeleton_in_dim=48, max_prompt_tokens=0),
+    "5b": dict(camera_in_dim=96, skeleton_in_dim=48, max_prompt_tokens=0,
+               base_model_dir="models/Wan2.2-TI2V-5B", base_repo="Wan-AI/Wan2.2-TI2V-5B",
+               base_files=["Wan2.2_VAE.pth", "models_t5_umt5-xxl-enc-bf16.pth", "google/umt5-xxl/tokenizer.json"]),
 }
 
 
@@ -286,7 +288,7 @@ def build_parser(model: str, description: str):
     return parser
 
 
-BASE_FILES = ["Wan2.2_VAE.pth", "models_t5_umt5-xxl-enc-bf16.pth", "google/umt5-xxl/tokenizer.json"]
+BASE_FILES = MODELS["5b"]["base_files"]
 
 
 def load_pipeline(model: str, base_model_dir: str):

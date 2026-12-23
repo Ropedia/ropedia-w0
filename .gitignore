@@ -8,3 +8,4 @@ __pycache__/
 /outputs/
 out_case_*/
 /models/
+/runs/

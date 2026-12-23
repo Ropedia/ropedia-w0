@@ -1,4 +1,4 @@
-# Inference dependencies (torch and torchvision are installed separately, see README).
+# Dependencies for inference and post-training (torch and torchvision are installed separately, see README).
 numpy==2.4.6
 pillow==12.3.0
 ImageIO==2.37.3
@@ -16,3 +16,6 @@ huggingface_hub==1.23.0
 scipy==1.18.0
 PyYAML==6.0.3
 opencv-python-headless==5.0.0.93
+# Post-training (train.py)
+accelerate==1.14.0
+pandas==3.0.3

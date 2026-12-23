@@ -1223,7 +1223,7 @@ class WanVideoUnit_WanToDance_ImageKeyframesEmbedder(PipelineUnit):
             input_image = pipe.preprocess_image(input_image.resize((width, height))).to(pipe.device)
             images.append(input_image)
     
-        clip_context = pipe.image_encoder.encode_image(images[:1]) # 取第一帧作为clip输入
+        clip_context = pipe.image_encoder.encode_image(images[:1])
         msk = torch.zeros(1, num_frames, height//8, width//8, device=pipe.device)
         msk[:, wantodance_keyframes_mask==1, :, :] = torch.ones(1, height//8, width//8, device=pipe.device) # set keyframes mask to 1
         

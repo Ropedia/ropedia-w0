@@ -6,6 +6,7 @@
 <a href="https://ropedia.github.io/ropedia-w0/"><img src="https://img.shields.io/badge/Project-Website-blue" alt="Project Page"></a>
 <a href="https://youtu.be/5I3a1G-mDko"><img src="https://img.shields.io/badge/YouTube-Video-red?logo=youtube&logoColor=red" alt="YouTube Video"></a>
 <a href="https://huggingface.co/ropedia-ai/Ropedia-W0"><img src="https://img.shields.io/badge/Hugging%20Face-Model-yellow" alt="Hugging Face Model"></a>
+<a href="https://huggingface.co/spaces/hugging-apps/ropedia-w0"><img src="https://img.shields.io/badge/Hugging%20Face-Demo-yellow" alt="Hugging Face Demo"></a>
 <a href="https://huggingface.co/datasets/ropedia-ai/Xp-Teleop"><img src="https://img.shields.io/badge/Hugging%20Face-Teleop%20Data-orange" alt="Xp-Teleop data"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-green" alt="License"></a>
 
@@ -27,10 +28,10 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 - [x] Release inference code (5B)
 - [x] Release 5B checkpoints, pre-trained and mid-trained ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0))
 - [x] Release Xp-Teleop teleoperation data ([Hugging Face](https://huggingface.co/datasets/ropedia-ai/Xp-Teleop))
-- [ ] Release A14B checkpoints and inference code
+- [x] Release post-training code (5B)
+- [ ] Release A14B checkpoints, inference and post-training code
 - [ ] Release benchmark fine-tuned checkpoints (5B and A14B on Xp-Teleop, ω-HOME, Ψ0 and GR-1)
 - [ ] Release evaluation code and benchmark data
-- [ ] Release post-training code
 
 ## 🛠️ Installation
 
@@ -63,7 +64,11 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 
 ## 📦 Pretrained Weights
 
-The Ropedia W0 checkpoints are hosted on Hugging Face at [`ropedia-ai/Ropedia-W0`](https://huggingface.co/ropedia-ai/Ropedia-W0). Place them under `weights/` (or pass their paths to the scripts below).
+The Ropedia W0 checkpoints are hosted on Hugging Face at [`ropedia-ai/Ropedia-W0`](https://huggingface.co/ropedia-ai/Ropedia-W0). Download them to `weights/` (or pass their paths to the scripts below):
+```sh
+hf download ropedia-ai/Ropedia-W0 --local-dir weights                                   # both checkpoints
+hf download ropedia-ai/Ropedia-W0 w0-5b-midtrain.safetensors --local-dir weights        # mid-trained only
+```
 
 | Model | Parameters | Training data | Resolution | File |
 |---|---|---|---|---|
@@ -118,6 +123,18 @@ A clip directory holds:
 | `prompt.txt` | Text prompt. |
 
 Batch inference over a CSV (`--data_root`, `--metadata`, `--idx`) loads the model once per process; see `python inference_5b.py --help`.
+
+## 🔧 Post-training
+
+`train.py` fine-tunes a released 5B checkpoint on a metadata CSV: full-parameter flow-matching SFT of the DiT with the camera and skeleton conditions (lr 1e-5, AdamW, bf16, gradient checkpointing, 1 clip per GPU). At 640×480, 81 frames it peaks at about 62 GB on one GPU and 72 GB per GPU on 8 GPUs.
+
+```bash
+# your own clips, described by a CSV; 8 GPUs by default, GPUS=0 for a single GPU
+CKPT=weights/w0-5b-midtrain.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data/metadata.csv \
+  OUT=runs/my_finetune_5b EPOCHS=5 bash scripts/train_5b.sh
+```
+
+The saved `step-N.safetensors` load with `inference_5b.py --ckpt`. [`POST_TRAINING.md`](POST_TRAINING.md) describes the data format and the training options.
 
 ## ⚖️ License
 

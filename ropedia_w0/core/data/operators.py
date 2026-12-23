@@ -1,4 +1,5 @@
 import math, warnings
+import numpy as np
 import torch, torchvision, imageio, os
 import imageio.v3 as iio
 from PIL import Image
@@ -340,4 +341,46 @@ class LoadHandSkeletonRender(DataProcessingOperator):
             src_hw=src_hw,
             line_thickness=self.line_thickness,
             joint_radius=self.joint_radius,
+        )
+
+
+class LoadFrameMaskNpy(DataProcessingOperator):
+    """Per-frame skeleton usable mask (``hand_skeleton_mask`` column): a uint8 ``(T,)`` .npy with
+    1 = usable / 0 = unusable, returned as a float32 ``(num_frames,)`` tensor. Longer files are
+    truncated, shorter ones are zero-padded; an empty path gives an all-ones mask (no masking)."""
+
+    def __init__(self, num_frames=81, base_path=""):
+        self.num_frames, self.base_path = num_frames, base_path
+
+    def __call__(self, data):
+        # Blank CSV cells arrive as NaN, so check before joining with base_path.
+        if data is None or (isinstance(data, float) and data != data) or str(data).strip() == "":
+            return torch.ones(self.num_frames, dtype=torch.float32)
+        arr = np.asarray(np.load(os.path.join(self.base_path, str(data)), allow_pickle=False)).astype(np.float32, copy=False)
+        n = arr.shape[0]
+        if n >= self.num_frames:
+            arr = arr[: self.num_frames]
+        else:
+            arr = np.concatenate([arr, np.zeros(self.num_frames - n, dtype=np.float32)], axis=0)
+        return torch.from_numpy(arr.copy())
+
+
+class LoadCameraPlucker(DataProcessingOperator):
+    """Camera condition (``camera_plucker`` column): reads the segment ``data.npz`` (intrinsics
+    ``K_all`` (T,3,3) and camera-to-world ``T_c2w`` (T,4,4)) and returns the Pluecker ray map
+    ``(T, 6, H, W)`` at the training resolution, exactly as the inference CLI computes it
+    (``ropedia_w0.utils.data.camera_plucker.compute_plucker_from_camera_params``). Set ``src_hw``
+    if the intrinsics were calibrated at another resolution of the same aspect ratio as (height, width)."""
+
+    def __init__(self, height, width, num_frames=81, src_hw=None, relative_first_frame=True, scene_scale=1.0):
+        self.height, self.width, self.num_frames = height, width, num_frames
+        self.src_hw, self.relative_first_frame, self.scene_scale = src_hw, relative_first_frame, scene_scale
+
+    def __call__(self, data):
+        if data is None:
+            return None
+        from ropedia_w0.utils.data.camera_plucker import compute_plucker_from_camera_params
+        return compute_plucker_from_camera_params(
+            camera_params=str(data), height=self.height, width=self.width, num_frames=self.num_frames,
+            src_hw=self.src_hw, relative_first_frame=self.relative_first_frame, scene_scale=self.scene_scale,
         )
