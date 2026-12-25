@@ -1,4 +1,4 @@
-"""Implementation of the Ropedia W0 inference CLI (inference_5b.py).
+"""Implementation of the Ropedia W0 inference CLI (inference.py).
 
 The released checkpoints are full DiT state dicts that contain two zero-initialised additive
 condition branches on top of Wan2.2:
@@ -34,9 +34,15 @@ from ropedia_w0.models.wan_video_dit import WanModel
 
 # Per-model settings of the released checkpoints.
 MODELS = {
+    # 5B: Wan2.2-TI2V-5B, one DiT; the 48-channel Wan2.2 VAE gives 96-dim camera / 48-dim skeleton latents.
     "5b": dict(camera_in_dim=96, skeleton_in_dim=48, max_prompt_tokens=0,
                base_model_dir="models/Wan2.2-TI2V-5B", base_repo="Wan-AI/Wan2.2-TI2V-5B",
                base_files=["Wan2.2_VAE.pth", "models_t5_umt5-xxl-enc-bf16.pth", "google/umt5-xxl/tokenizer.json"]),
+    # A14B: Wan2.2-I2V-A14B, two experts (dit = high noise, dit2 = low noise); the 16-channel Wan2.1 VAE
+    # gives 32-dim camera / 16-dim skeleton latents. Training captions were at most ~330 umT5 tokens.
+    "a14b": dict(camera_in_dim=32, skeleton_in_dim=16, max_prompt_tokens=320,
+                 base_model_dir="models/Wan2.2-I2V-A14B", base_repo="Wan-AI/Wan2.2-I2V-A14B",
+                 base_files=["Wan2.1_VAE.pth", "models_t5_umt5-xxl-enc-bf16.pth", "google/umt5-xxl/tokenizer.json"]),
 }
 
 
@@ -45,7 +51,7 @@ MODELS = {
 # ---------------------------------------------------------------------------
 
 def get_dits(pipe):
-    """Return [(name, WanModel)] for the DiTs on the pipeline."""
+    """Return [(name, WanModel)] for the DiTs on the pipeline (one for 5B, two for A14B)."""
     return [(n, getattr(pipe, n)) for n in ("dit", "dit2") if isinstance(getattr(pipe, n, None), WanModel)]
 
 
@@ -228,6 +234,8 @@ def build_parser(model: str, description: str):
     cfg = MODELS[model]
     parser = argparse.ArgumentParser(description=description,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", choices=list(MODELS), required=True,
+                        help="5b (Wan2.2-TI2V-5B) or a14b (Wan2.2-I2V-A14B, two experts); sets the defaults below")
     # Data
     parser.add_argument("--data_root", type=str, default=None, help="CSV mode: root that the CSV paths are relative to")
     parser.add_argument("--metadata", type=str, default=None, help="CSV mode: metadata CSV (columns video, prompt, camera_plucker, hand_skeleton_video[, hand_skeleton_mask, start_frame])")
@@ -239,6 +247,12 @@ def build_parser(model: str, description: str):
     parser.add_argument("--skeleton_mask", type=str, default=None, help="optional per-frame skeleton mask .npy (default: all ones)")
     parser.add_argument("--prompt", type=str, default=None)
     parser.add_argument("--negative_prompt", type=str, default="")
+    parser.add_argument("--chain", action="store_true",
+                        help="long-video chaining: rows in --idx are consecutive windows; window k>0 starts from the last generated frame of window k-1 (kept in memory, no re-encode)")
+    parser.add_argument("--chain_len", type=int, default=0,
+                        help="with --chain: --idx holds several sequences of this many windows back to back; the chain restarts from the GT first frame every chain_len rows (0 = one sequence)")
+    parser.add_argument("--chain_seed_increment", action="store_true",
+                        help="with --chain: window k of a sequence uses seed+k (default: every window uses --seed)")
     if cfg["max_prompt_tokens"]:
         _tok_help = (f"truncate the prompt to this many umT5 tokens (0 = off). The default {cfg['max_prompt_tokens']} "
                      "matches the caption length seen in training (at most ~330 tokens).")
@@ -269,9 +283,18 @@ def build_parser(model: str, description: str):
     parser.add_argument("--num_inference_steps", type=int, default=50)
     parser.add_argument("--sigma_shift", type=float, default=5.0)
     # Checkpoint
-    parser.add_argument("--ckpt", type=str, required=True, help="Ropedia W0 checkpoint (full DiT state dict)")
-    parser.add_argument("--base_model_dir", type=str, default="models/Wan2.2-TI2V-5B",
-                        help="local download of the full Wan-AI/Wan2.2-TI2V-5B repository")
+    if model == "a14b":
+        parser.add_argument("--ckpt", type=str, required=True,
+                            help="Ropedia W0 checkpoint of the high-noise expert (full DiT state dict, w0-a14b-*-high*.safetensors)")
+        parser.add_argument("--ckpt2", type=str, required=True,
+                            help="Ropedia W0 checkpoint of the low-noise expert (full DiT state dict, w0-a14b-*-low*.safetensors)")
+        parser.add_argument("--switch_boundary", type=float, default=0.9,
+                            help="fraction of the timestep range (t/1000) at which sampling switches from the "
+                                 "high-noise to the low-noise expert; 0.9 for the released checkpoints")
+    else:
+        parser.add_argument("--ckpt", type=str, required=True, help="Ropedia W0 checkpoint (full DiT state dict)")
+    parser.add_argument("--base_model_dir", type=str, default=cfg["base_model_dir"],
+                        help=f"local download of the full {cfg['base_repo']} repository")
     parser.add_argument("--ckpt_type", type=str, choices=("full",), default="full",
                         help="the released checkpoints are full DiT state dicts")
     parser.add_argument("--camera_in_dim", type=int, default=cfg["camera_in_dim"])
@@ -288,32 +311,44 @@ def build_parser(model: str, description: str):
     return parser
 
 
-BASE_FILES = MODELS["5b"]["base_files"]
-
-
 def load_pipeline(model: str, base_model_dir: str):
-    """Build the Wan2.2-TI2V-5B pipeline from a local download of Wan-AI/Wan2.2-TI2V-5B (nothing is downloaded here)."""
+    """Build the Wan2.2 pipeline from a local download of the base repository (nothing is downloaded here).
+
+    5B: one DiT (``diffusion_pytorch_model*.safetensors``) + Wan2.2_VAE.
+    A14B: two DiTs, ``high_noise_model/`` -> pipe.dit and ``low_noise_model/`` -> pipe.dit2, + Wan2.1_VAE.
+    """
     os.environ.setdefault("DIFFSYNTH_SKIP_DOWNLOAD", "true")
-    if model != "5b":
+    if model not in MODELS:
         raise ValueError(f"unknown model {model!r}")
+    cfg = MODELS[model]
     base = os.path.abspath(base_model_dir)
-    dit_files = sorted(glob.glob(os.path.join(base, "diffusion_pytorch_model*.safetensors")))
-    missing = [p for p in BASE_FILES if not os.path.exists(os.path.join(base, p))] + ([] if dit_files else ["diffusion_pytorch_model*.safetensors"])
+    if model == "a14b":
+        dit_groups = [sorted(glob.glob(os.path.join(base, sub, "diffusion_pytorch_model*.safetensors")))
+                      for sub in ("high_noise_model", "low_noise_model")]
+        dit_patterns = ["high_noise_model/diffusion_pytorch_model*.safetensors", "low_noise_model/diffusion_pytorch_model*.safetensors"]
+    else:
+        dit_groups = [sorted(glob.glob(os.path.join(base, "diffusion_pytorch_model*.safetensors")))]
+        dit_patterns = ["diffusion_pytorch_model*.safetensors"]
+    missing = [p for p in cfg["base_files"] if not os.path.exists(os.path.join(base, p))]
+    missing += [pat for pat, files in zip(dit_patterns, dit_groups) if not files]
     if missing:
-        sys.exit(f"Wan2.2-TI2V-5B base model not found at {base} (missing: {missing}).\n"
-                 "Download it with\n  hf download Wan-AI/Wan2.2-TI2V-5B --local-dir models/Wan2.2-TI2V-5B\n"
-                 "and pass the directory with --base_model_dir (default: models/Wan2.2-TI2V-5B).")
-    return WanVideoPipeline.from_pretrained(
+        sys.exit(f"{cfg['base_repo']} base model not found at {base} (missing: {missing}).\n"
+                 f"Download it with\n  hf download {cfg['base_repo']} --local-dir {cfg['base_model_dir']}\n"
+                 f"and pass the directory with --base_model_dir (default: {cfg['base_model_dir']}).")
+    vae_file = cfg["base_files"][0]
+    pipe = WanVideoPipeline.from_pretrained(
         torch_dtype=torch.bfloat16,
         device="cuda",
-        model_configs=[
-            ModelConfig(path=os.path.join(base, "models_t5_umt5-xxl-enc-bf16.pth")),
-            ModelConfig(path=dit_files),
-            ModelConfig(path=os.path.join(base, "Wan2.2_VAE.pth")),
-        ],
+        model_configs=[ModelConfig(path=os.path.join(base, "models_t5_umt5-xxl-enc-bf16.pth"))]
+                      + [ModelConfig(path=files) for files in dit_groups]
+                      + [ModelConfig(path=os.path.join(base, vae_file))],
         tokenizer_config=ModelConfig(path=os.path.join(base, "google", "umt5-xxl")),
         redirect_common_files=False,
     )
+    if model == "a14b" and pipe.dit2 is None:
+        sys.exit("expected two DiTs (high-noise + low-noise experts) for A14B; check that both "
+                 f"high_noise_model/ and low_noise_model/ under {base} are complete")
+    return pipe
 
 
 # Keys that a released checkpoint must provide: both condition branches and every transformer block.
@@ -339,8 +374,9 @@ def check_checkpoint_keys(model_keys, ckpt_keys, path: str, target: str = "dit")
             msg.append(f"  {len(unexpected)} unexpected keys: {_show(unexpected)}")
         if missing_required:
             msg.append(f"  {len(missing_required)} missing keys: {_show(missing_required)}")
-        msg.append("  Check that the checkpoint is a Ropedia W0 5B checkpoint and that "
-                   "--camera_in_dim / --skeleton_in_dim are the defaults (96 / 48).")
+        msg.append("  Check that the checkpoint belongs to --model (a14b takes the high-noise expert in --ckpt "
+                   "and the low-noise expert in --ckpt2) and that "
+                   "--camera_in_dim / --skeleton_in_dim are the defaults (5B: 96 / 48, A14B: 32 / 16).")
         raise RuntimeError("\n".join(msg))
     return [k for k in missing if k not in missing_required]
 
@@ -348,7 +384,7 @@ def check_checkpoint_keys(model_keys, ckpt_keys, path: str, target: str = "dit")
 def load_checkpoints(pipe, model: str, args):
     from safetensors import safe_open
     from safetensors.torch import load_file
-    pairs = [("dit", args.ckpt)]
+    pairs = [("dit", args.ckpt)] + ([("dit2", args.ckpt2)] if model == "a14b" else [])
     for name, path in pairs:
         dit = getattr(pipe, name)
         with safe_open(path, framework="pt") as f:   # header only: fail before reading any tensor
@@ -362,7 +398,12 @@ def load_checkpoints(pipe, model: str, args):
               f"unexpected={len(result.unexpected_keys)}")
 
 
-def main(model: str, description: str = None):
+def main(description: str = None):
+    # --model decides the defaults and which options exist, so read it first. Without it, the 5B parser
+    # prints the help or reports that --model is required.
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--model", choices=list(MODELS))
+    model = pre.parse_known_args()[0].model or "5b"
     args = build_parser(model, description).parse_args()
 
     needed_overrides = (args.video, args.camera_params, args.skeleton_video, args.prompt)
@@ -384,7 +425,10 @@ def main(model: str, description: str = None):
     os.makedirs(args.output_dir, exist_ok=True)
     rng = np.random.default_rng(args.seed)
 
-    for idx in idx_list:
+    _chain_last = None
+    for _chain_pos, idx in enumerate(idx_list):
+        if args.chain_len and _chain_pos % args.chain_len == 0:
+            _chain_last = None
         if idx is not None:
             row = read_metadata_row(args.metadata, idx)
             video_path = os.path.join(args.data_root, row["video"])
@@ -421,7 +465,10 @@ def main(model: str, description: str = None):
               f"window=[{s},{s+args.num_frames})", flush=True)
 
         # Conditioning frame
-        if args.first_frame is not None:
+        if args.chain and _chain_last is not None:
+            first_frame = _chain_last.convert("RGB")
+            print(f"[infer idx={idx}] chain: first frame = last generated frame of the previous window", flush=True)
+        elif args.first_frame is not None:
             first_frame = Image.open(args.first_frame).convert("RGB")
         else:
             with imageio.get_reader(video_path) as r:
@@ -464,6 +511,7 @@ def main(model: str, description: str = None):
             print(f"[infer idx={idx}] prompt truncated to {args.max_prompt_tokens} tokens (--max_prompt_tokens)", flush=True)
         print(f"\n[infer idx={idx}] prompt={prompt!r}", flush=True)
 
+        extra = {"switch_DiT_boundary": args.switch_boundary} if model == "a14b" else {}
         video = pipe(
             prompt=prompt,
             negative_prompt=args.negative_prompt,
@@ -471,13 +519,16 @@ def main(model: str, description: str = None):
             camera_plucker=plucker,
             hand_skeleton_video=skeleton_frames,
             hand_skeleton_mask=skeleton_mask,
-            seed=args.seed,
+            seed=args.seed + ((_chain_pos % args.chain_len if args.chain_len else _chain_pos) if args.chain and args.chain_seed_increment else 0),
             height=args.height, width=args.width, num_frames=args.num_frames,
             cfg_scale=args.cfg_scale,
             num_inference_steps=args.num_inference_steps,
             sigma_shift=args.sigma_shift,
             tiled=True,
+            **extra,
         )
+
+        _chain_last = video[-1] if isinstance(video[-1], Image.Image) else Image.fromarray(np.asarray(video[-1]))
 
         pred_path = os.path.join(args.output_dir, f"{stem}_pred.mp4")
         save_video(video, pred_path, fps=args.fps, quality=5)

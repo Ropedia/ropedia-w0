@@ -26,17 +26,6 @@ class UnifiedDataset(torch.utils.data.Dataset):
         self.load_metadata(metadata_path)
     
     @staticmethod
-    def default_image_operator(
-        base_path="",
-        max_pixels=1920*1080, height=None, width=None,
-        height_division_factor=16, width_division_factor=16,
-    ):
-        return RouteByType(operator_map=[
-            (str, ToAbsolutePath(base_path) >> LoadImage() >> ImageCropAndResize(height, width, max_pixels, height_division_factor, width_division_factor)),
-            (list, SequencialProcess(ToAbsolutePath(base_path) >> LoadImage() >> ImageCropAndResize(height, width, max_pixels, height_division_factor, width_division_factor))),
-        ])
-    
-    @staticmethod
     def default_video_operator(
         base_path="",
         max_pixels=1920*1080, height=None, width=None,
@@ -108,12 +97,3 @@ class UnifiedDataset(torch.utils.data.Dataset):
             return len(self.cached_data) * self.repeat
         else:
             return len(self.data) * self.repeat
-        
-    def check_data_equal(self, data1, data2):
-        # Debug only
-        if len(data1) != len(data2):
-            return False
-        for k in data1:
-            if data1[k] != data2[k]:
-                return False
-        return True

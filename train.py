@@ -1,18 +1,23 @@
 """Post-training (fine-tuning) of Ropedia W0 on a metadata CSV.
 
 Full-parameter flow-matching SFT of one DiT with the camera and hand-skeleton conditions.
-Launch with ``accelerate`` (plain DDP, 8 GPUs):
+Launch with ``accelerate``:
 
+  5B (one DiT, plain DDP, 8 GPUs):
     accelerate launch --multi_gpu --num_processes 8 --mixed_precision bf16 train.py --model 5b \\
       --base_model_dir models/Wan2.2-TI2V-5B --dit_checkpoint weights/w0-5b-midtrain.safetensors \\
       --dataset_base_path <data root> --dataset_metadata_path <data root>/metadata_train.csv \\
       --height 480 --width 640 --num_frames 81 --learning_rate 1e-5 --num_epochs 1 --save_steps 500 \\
       --use_gradient_checkpointing --output_path runs/my_finetune
 
+  A14B (two experts = two runs, DeepSpeed ZeRO-2):
+    accelerate launch --config_file scripts/accelerate_zero2_1node.yaml train.py --model a14b --expert high \\
+      --base_model_dir models/Wan2.2-I2V-A14B --dit_checkpoint weights/w0-a14b-midtrain-high.safetensors ...
+
 The CSV needs the columns ``video, prompt, camera_plucker, hand_skeleton_video`` (optionally ``hand_skeleton_mask``),
-with paths relative to --dataset_base_path (see POST_TRAINING.md).
+with paths relative to --dataset_base_path (see docs/post_training.md).
 Saved checkpoints (``step-N.safetensors``) are full DiT state dicts in the same format as the released weights, so
-``inference_5b.py`` loads them with ``--ckpt_type full``.
+``inference.py`` loads them with ``--ckpt_type full``.
 """
 import os, sys, glob, argparse, warnings
 import torch
@@ -28,18 +33,22 @@ from ropedia_w0.diffusion.loss import FlowMatchSFTLoss
 from ropedia_w0.diffusion.runner import launch_training_task
 from ropedia_w0.diffusion.logger import ModelLogger
 
+# A14B experts split the 1000-step training schedule at index 358 (sigma 0.9, the same point as
+# --switch_boundary 0.9 at inference): the high-noise expert trains on [0, 0.358), the low-noise one on [0.358, 1).
+EXPERT_TIMESTEPS = {"high": (0.0, 0.358), "low": (0.358, 1.0)}
 PROJECTORS = ("camera_patch_embed", "skeleton_patch_embed")
 
 
-def build_pipeline(model: str, base_model_dir: str, device):
+def build_pipeline(model: str, base_model_dir: str, expert: str, device):
     """Load text encoder + VAE + one DiT from a local download of the base repository (no download here)."""
     os.environ.setdefault("DIFFSYNTH_SKIP_DOWNLOAD", "true")
     cfg = MODELS[model]
     base = os.path.abspath(base_model_dir)
-    dit_files = sorted(glob.glob(os.path.join(base, "diffusion_pytorch_model*.safetensors")))
+    sub = {"high": "high_noise_model", "low": "low_noise_model"}[expert] if model == "a14b" else ""
+    dit_files = sorted(glob.glob(os.path.join(base, sub, "diffusion_pytorch_model*.safetensors")))
     missing = [p for p in cfg["base_files"] if not os.path.exists(os.path.join(base, p))]
     if not dit_files:
-        missing.append("diffusion_pytorch_model*.safetensors")
+        missing.append(os.path.join(sub, "diffusion_pytorch_model*.safetensors"))
     if missing:
         sys.exit(f"{cfg['base_repo']} base model not found at {base} (missing: {missing}).\n"
                  f"Download it with\n  hf download {cfg['base_repo']} --local-dir {cfg['base_model_dir']}\n"
@@ -109,7 +118,7 @@ class W0TrainingModule(DiffusionTrainingModule):
                 raise RuntimeError(
                     f"{ckpt_path} has no {absent}. Training would start from untrained condition projectors "
                     f"and silently ignore that conditioning. Check --camera_in_dim / --skeleton_in_dim "
-                    f"(5B: 96 / 48) and that this is a Ropedia W0 checkpoint.")
+                    f"(5B: 96 / 48, A14B: 32 / 16) and that this is a Ropedia W0 checkpoint.")
 
     def get_pipeline_inputs(self, data):
         video = data["video"]
@@ -124,7 +133,7 @@ class W0TrainingModule(DiffusionTrainingModule):
             "cfg_scale": 1, "tiled": False, "rand_device": self.pipe.device,
             "use_gradient_checkpointing": self.use_gradient_checkpointing,
             "use_gradient_checkpointing_offload": self.use_gradient_checkpointing_offload,
-            "cfg_merge": False, "vace_scale": 1,
+            "cfg_merge": False,
             "max_timestep_boundary": self.max_timestep_boundary,
             "min_timestep_boundary": self.min_timestep_boundary,
         }
@@ -158,13 +167,14 @@ class W0TrainingModule(DiffusionTrainingModule):
 def build_parser():
     p = argparse.ArgumentParser(description="Ropedia W0 post-training (flow-matching SFT with camera + skeleton conditions)")
     g = p.add_argument_group("model")
-    g.add_argument("--model", choices=list(MODELS), default="5b", help="5b (Wan2.2-TI2V-5B)")
-    g.add_argument("--base_model_dir", type=str, default=None, help="local download of the base repository (default: models/Wan2.2-TI2V-5B)")
+    g.add_argument("--model", choices=list(MODELS), required=True, help="5b (Wan2.2-TI2V-5B) or a14b (Wan2.2-I2V-A14B, one expert per run)")
+    g.add_argument("--base_model_dir", type=str, default=None, help="local download of the base repository (default: models/Wan2.2-TI2V-5B or models/Wan2.2-I2V-A14B)")
+    g.add_argument("--expert", choices=list(EXPERT_TIMESTEPS), default=None, help="A14B only: which expert to train; sets the timestep range (high [0, 0.358), low [0.358, 1))")
     g.add_argument("--dit_checkpoint", type=str, default=None, help="warm start: a released checkpoint or a step-N.safetensors of this trainer (full DiT incl. projectors). Omit to start from the base model with zero-init projectors")
-    g.add_argument("--camera_in_dim", type=int, default=None, help="camera projector input channels (default: 96)")
-    g.add_argument("--skeleton_in_dim", type=int, default=None, help="skeleton projector input channels (default: 48)")
-    g.add_argument("--max_timestep_boundary", type=float, default=1.0, help="train on timesteps [min, max) only (fractions of the 1000-step schedule)")
-    g.add_argument("--min_timestep_boundary", type=float, default=0.0)
+    g.add_argument("--camera_in_dim", type=int, default=None, help="camera projector input channels (default by model: 5B 96, A14B 32)")
+    g.add_argument("--skeleton_in_dim", type=int, default=None, help="skeleton projector input channels (default by model: 5B 48, A14B 16)")
+    g.add_argument("--max_timestep_boundary", type=float, default=None, help="override the expert timestep range (fraction of the 1000-step schedule)")
+    g.add_argument("--min_timestep_boundary", type=float, default=None)
     g = p.add_argument_group("data")
     g.add_argument("--dataset_base_path", type=str, required=True, help="root the CSV paths are relative to")
     g.add_argument("--dataset_metadata_path", type=str, required=True, help="CSV with columns video, prompt, camera_plucker, hand_skeleton_video[, hand_skeleton_mask]")
@@ -205,6 +215,13 @@ if __name__ == "__main__":
         args.camera_in_dim = cfg["camera_in_dim"]
     if args.skeleton_in_dim is None:
         args.skeleton_in_dim = cfg["skeleton_in_dim"]
+    if args.model == "a14b" and args.expert is None:
+        sys.exit("--expert high|low is required for --model a14b (one expert per run)")
+    t_min, t_max = EXPERT_TIMESTEPS[args.expert] if args.expert else (0.0, 1.0)
+    if args.min_timestep_boundary is not None:
+        t_min = args.min_timestep_boundary
+    if args.max_timestep_boundary is not None:
+        t_max = args.max_timestep_boundary
     if args.num_frames % 4 != 1:
         sys.exit(f"--num_frames must be 4k+1 for the video VAE, got {args.num_frames}")
 
@@ -241,19 +258,19 @@ if __name__ == "__main__":
         n = len(dataset.data)
         print(f"[data] {n} rows x {args.dataset_repeat} -> about {n * args.dataset_repeat // accelerator.num_processes} steps/epoch "
               f"at 1 clip per GPU ({accelerator.num_processes} GPUs); {args.width}x{args.height}x{args.num_frames}", flush=True)
-        print(f"[model] {args.model} from {args.base_model_dir}, timesteps [{args.min_timestep_boundary}, {args.max_timestep_boundary}), "
+        print(f"[model] {args.model}{' ' + args.expert if args.expert else ''} from {args.base_model_dir}, timesteps [{t_min}, {t_max}), "
               f"camera_in_dim={args.camera_in_dim} skeleton_in_dim={args.skeleton_in_dim}, warm start: {args.dit_checkpoint}", flush=True)
 
-    pipe = build_pipeline(args.model, args.base_model_dir, accelerator.device)
+    pipe = build_pipeline(args.model, args.base_model_dir, args.expert, accelerator.device)
     model = W0TrainingModule(
         pipe, camera_in_dim=args.camera_in_dim, skeleton_in_dim=args.skeleton_in_dim,
         dit_checkpoint=args.dit_checkpoint,
         use_gradient_checkpointing=args.use_gradient_checkpointing,
         use_gradient_checkpointing_offload=args.use_gradient_checkpointing_offload,
-        min_timestep_boundary=args.min_timestep_boundary, max_timestep_boundary=args.max_timestep_boundary,
+        min_timestep_boundary=t_min, max_timestep_boundary=t_max,
         cam_drop_prob=args.cam_drop_prob, skel_drop_prob=args.skel_drop_prob, both_drop_prob=args.both_drop_prob,
     )
     # Saved files hold the trainable tensors with the ``pipe.dit.`` prefix removed: the same key layout as the
-    # released checkpoints (827 tensors), loadable with --ckpt_type full.
+    # released checkpoints (827 tensors for 5B, 1097 per A14B expert), loadable with --ckpt_type full.
     model_logger = ModelLogger(args.output_path, remove_prefix_in_ckpt="pipe.dit.")
     launch_training_task(accelerator, dataset, model, model_logger, args=args)

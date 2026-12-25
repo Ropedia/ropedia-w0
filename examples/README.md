@@ -1,6 +1,6 @@
 # Example clips
 
-Eighteen clips at 640×480, each a complete input for `scripts/run_single_case_5b.sh`: `video.mp4` (its first frame conditions the model; the other frames are the reference), `data.npz` (camera intrinsics and camera-to-world poses; the human clips also carry the `hand_kp` hand keypoints), `skeleton.mp4` (the rendered skeleton condition) and `prompt.txt`. All clips have 81 frames except the GR-1 clips, which have 49.
+Eighteen clips at 640×480, each a complete input for `scripts/run_single_case_5b.sh` and `scripts/run_single_case_a14b.sh`: `video.mp4` (its first frame conditions the model; the other frames are the reference), `data.npz` (camera intrinsics and camera-to-world poses; the human clips also carry the `hand_kp` hand keypoints), `skeleton.mp4` (the rendered skeleton condition) and `prompt.txt`. All clips have 81 frames except the GR-1 clips, which have 49.
 
 | Clip | Embodiment | Motion | Source |
 |---|---|---|---|

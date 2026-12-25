@@ -16,7 +16,7 @@ if [ -z "${PROMPT:-}" ]; then
   else PROMPT=$(python -c "import numpy as np,sys; z=np.load(sys.argv[1],allow_pickle=True); print(str(z['caption']) if 'caption' in z.files else '')" "$SEG/data.npz"); fi
 fi
 [ -n "$PROMPT" ] || { echo "no prompt: set PROMPT, or add $SEG/prompt.txt or a 'caption' field to data.npz" >&2; exit 1; }
-python $W0_REPO/inference_5b.py \
+python "$W0_REPO/inference.py" --model 5b \
   --video "$SEG/video.mp4" --camera_params "$SEG/data.npz" --skeleton_video "$SEG/skeleton.mp4" \
   --camera_in_dim 96 --skeleton_in_dim 48 \
   --ckpt "$CKPT" --ckpt_type full --base_model_dir "${BASE_MODEL_DIR:-$W0_REPO/models/Wan2.2-TI2V-5B}" \

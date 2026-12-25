@@ -8,7 +8,7 @@
 # Env: CKPT (warm start; released checkpoint or a step-N.safetensors), DATA_ROOT, META, OUT, EPOCHS (default 1),
 #      NUM_FRAMES (81), LR (1e-5), COND_LR (unset = one parameter group),
 #      SAVE_STEPS (500; the final step is always saved), GPUS, PORT, BASE_MODEL_DIR (models/Wan2.2-TI2V-5B),
-#      EXTRA (further train.py flags). See POST_TRAINING.md for the data format.
+#      EXTRA (further train.py flags). See docs/post_training.md for the data format.
 set -euo pipefail
 : "${CKPT:?}" "${DATA_ROOT:?}" "${META:?}" "${OUT:?}"
 W0_REPO=${W0_REPO:-$(cd "$(dirname "$0")/.." && pwd)}

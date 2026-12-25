@@ -2,14 +2,8 @@ from PIL import Image
 import torch
 import numpy as np
 from einops import repeat, reduce
-from typing import Union
-from ..core import AutoTorchModule, AutoWrappedLinear, load_state_dict, ModelConfig, parse_device_type, enable_vram_management
-from ..core.device.npu_compatible_device import get_device_type
-from ..utils.lora import GeneralLoRALoader
+from ..core import ModelConfig, parse_device_type, get_device_type
 from ..models.model_loader import ModelPool
-from ..utils.controlnet import ControlNetInput
-from ..core.device import get_device_name, IS_NPU_AVAILABLE
-from .template import load_template_model, load_template_data_processor
 
 
 class PipelineUnit:
@@ -54,9 +48,6 @@ class PipelineUnit:
 
     def process(self, pipe, **kwargs) -> dict:
         return {}
-    
-    def post_process(self, pipe, **kwargs) -> dict:
-        return {}
 
 
 class BasePipeline(torch.nn.Module):
@@ -81,8 +72,6 @@ class BasePipeline(torch.nn.Module):
         self.vram_management_enabled = False
         # Pipeline Unit Runner
         self.unit_runner = PipelineUnitRunner()
-        # LoRA Loader
-        self.lora_loader = GeneralLoRALoader
         
         
     def to(self, *args, **kwargs):
@@ -148,13 +137,6 @@ class BasePipeline(torch.nn.Module):
         video = [self.vae_output_to_image(image, pattern="H W C", min_value=min_value, max_value=max_value) for image in vae_output]
         return video
 
-    def output_audio_format_check(self, audio_output):
-        # output standard foramt: [C, T], output dtype: float()
-        # remove batch dim
-        if audio_output.ndim == 3:
-            audio_output = audio_output.squeeze(0)
-        return audio_output.float().cpu()
-
     def load_models_to_device(self, model_names):
         if self.vram_management_enabled:
             # offload models
@@ -186,11 +168,6 @@ class BasePipeline(torch.nn.Module):
         noise = torch.randn(shape, generator=generator, device=rand_device, dtype=rand_torch_dtype)
         noise = noise.to(dtype=torch_dtype or self.torch_dtype, device=device or self.device)
         return noise
-
-        
-    def get_vram(self):
-        device = self.device if not IS_NPU_AVAILABLE else get_device_name()
-        return getattr(torch, self.device_type).mem_get_info(device)[1] / (1024 ** 3)
     
     def get_module(self, model, name):
         if "." in name:
@@ -229,69 +206,6 @@ class BasePipeline(torch.nn.Module):
     
     def split_pipeline_units(self, model_names: list[str]):
         return PipelineUnitGraph().split_pipeline_units(self.units, model_names)
-    
-    
-    def flush_vram_management_device(self, device):
-        for module in self.modules():
-            if isinstance(module, AutoTorchModule):
-                module.offload_device = device
-                module.onload_device = device
-                module.preparing_device = device
-                module.computation_device = device
-                
-    
-    def load_lora(
-        self,
-        module: torch.nn.Module,
-        lora_config: Union[ModelConfig, str] = None,
-        alpha=1,
-        hotload=None,
-        state_dict=None,
-        verbose=1,
-    ):
-        if state_dict is None:
-            if isinstance(lora_config, str):
-                lora = load_state_dict(lora_config, torch_dtype=self.torch_dtype, device=self.device)
-            else:
-                lora_config.download_if_necessary()
-                lora = load_state_dict(lora_config.path, torch_dtype=self.torch_dtype, device=self.device)
-        else:
-            lora = state_dict
-        lora_loader = self.lora_loader(torch_dtype=self.torch_dtype, device=self.device)
-        lora = lora_loader.convert_state_dict(lora)
-        if hotload is None:
-            hotload = hasattr(module, "vram_management_enabled") and getattr(module, "vram_management_enabled")
-        if hotload:
-            if not (hasattr(module, "vram_management_enabled") and getattr(module, "vram_management_enabled")):
-                raise ValueError("VRAM Management is not enabled. LoRA hotloading is not supported.")
-            updated_num = 0
-            for _, module in module.named_modules():
-                if isinstance(module, AutoWrappedLinear):
-                    name = module.name
-                    lora_a_name = f'{name}.lora_A.weight'
-                    lora_b_name = f'{name}.lora_B.weight'
-                    if lora_a_name in lora and lora_b_name in lora:
-                        updated_num += 1
-                        module.lora_A_weights.append(lora[lora_a_name] * alpha)
-                        module.lora_B_weights.append(lora[lora_b_name])
-            if verbose >= 1:
-                print(f"{updated_num} tensors are patched by LoRA. You can use `pipe.clear_lora()` to clear all LoRA layers.")
-        else:
-            lora_loader.fuse_lora_to_base_model(module, lora, alpha=alpha)
-            
-            
-    def clear_lora(self, verbose=1):
-        cleared_num = 0
-        for name, module in self.named_modules():
-            if isinstance(module, AutoWrappedLinear):
-                if hasattr(module, "lora_A_weights"):
-                    if len(module.lora_A_weights) > 0:
-                        cleared_num += 1
-                    module.lora_A_weights.clear()
-                if hasattr(module, "lora_B_weights"):
-                    module.lora_B_weights.clear()
-        if verbose >= 1:
-            print(f"{cleared_num} LoRA layers are cleared.")
         
     
     def download_and_load_models(self, model_configs: list[ModelConfig] = [], vram_limit: float = None):
@@ -317,92 +231,6 @@ class BasePipeline(torch.nn.Module):
             if hasattr(module, "vram_management_enabled") and getattr(module, "vram_management_enabled"):
                 vram_management_enabled = True
         return vram_management_enabled
-    
-    
-    def cfg_guided_model_fn(self, model_fn, cfg_scale, inputs_shared, inputs_posi, inputs_nega, **inputs_others):
-        # Positive side forward
-        if inputs_shared.get("positive_only_lora", None) is not None:
-            self.load_lora(self.dit, state_dict=inputs_shared["positive_only_lora"], verbose=0)
-        noise_pred_posi = model_fn(**inputs_posi, **inputs_shared, **inputs_others)
-        if inputs_shared.get("positive_only_lora", None) is not None:
-            self.clear_lora(verbose=0)
-            
-        if cfg_scale != 1.0:
-            # Negative side forward
-            if inputs_shared.get("negative_only_lora", None) is not None:
-                self.load_lora(self.dit, state_dict=inputs_shared["negative_only_lora"], verbose=0)
-            noise_pred_nega = model_fn(**inputs_nega, **inputs_shared, **inputs_others)
-            if inputs_shared.get("negative_only_lora", None) is not None:
-                self.clear_lora(verbose=0)
-            
-            if isinstance(noise_pred_posi, tuple):
-                # Separately handling different output types of latents, eg. video and audio latents.
-                noise_pred = tuple(
-                    n_nega + cfg_scale * (n_posi - n_nega)
-                    for n_posi, n_nega in zip(noise_pred_posi, noise_pred_nega)
-                )
-            else:
-                noise_pred = noise_pred_nega + cfg_scale * (noise_pred_posi - noise_pred_nega)
-        else:
-            noise_pred = noise_pred_posi
-        return noise_pred
-    
-
-    def load_training_template_model(self, model_config: ModelConfig = None):
-        if model_config is not None:
-            model_config.download_if_necessary()
-            self.template_model = load_template_model(model_config.path, torch_dtype=self.torch_dtype, device=self.device)
-            self.template_data_processor = load_template_data_processor(model_config.path)()
-
-    
-    def enable_lora_hot_loading(self, model: torch.nn.Module):
-        if hasattr(model, "vram_management_enabled") and getattr(model, "vram_management_enabled"):
-            return model
-        module_map = {torch.nn.Linear: AutoWrappedLinear}
-        vram_config = {
-            "offload_dtype": self.torch_dtype,
-            "offload_device": self.device,
-            "onload_dtype": self.torch_dtype,
-            "onload_device": self.device,
-            "preparing_dtype": self.torch_dtype,
-            "preparing_device": self.device,
-            "computation_dtype": self.torch_dtype,
-            "computation_device": self.device,
-        }
-        model = enable_vram_management(model, module_map, vram_config=vram_config)
-        return model
-
-    def compile_pipeline(self, mode: str = "default", dynamic: bool = True, fullgraph: bool = False, compile_models: list = None, **kwargs):
-        """
-        compile the pipeline with torch.compile. The models that will be compiled are determined by the `compilable_models` attribute of the pipeline.
-        If a model has `_repeated_blocks` attribute, we will compile these blocks with regional compilation. Otherwise, we will compile the whole model.
-        See https://docs.pytorch.org/docs/stable/generated/torch.compile.html#torch.compile for details about compilation arguments.
-        Args:
-            mode: The compilation mode, which will be passed to `torch.compile`, options are "default", "reduce-overhead", "max-autotune" and "max-autotune-no-cudagraphs. Default to "default".
-            dynamic: Whether to enable dynamic graph compilation to support dynamic input shapes, which will be passed to `torch.compile`. Default to True (recommended).
-            fullgraph: Whether to use full graph compilation, which will be passed to `torch.compile`. Default to False (recommended).
-            compile_models: The list of model names to be compiled. If None, we will compile the models in `pipeline.compilable_models`. Default to None.
-            **kwargs: Other arguments for `torch.compile`.
-        """
-        compile_models = compile_models or getattr(self, "compilable_models", [])
-        if len(compile_models) == 0:
-            print("No compilable models in the pipeline. Skip compilation.")
-            return
-        for name in compile_models:
-            model = getattr(self, name, None)
-            if model is None:
-                print(f"Model '{name}' not found in the pipeline.")
-                continue
-            repeated_blocks = getattr(model, "_repeated_blocks", None)
-            # regional compilation for repeated blocks.
-            if repeated_blocks is not None:
-                for submod in model.modules():
-                    if submod.__class__.__name__ in repeated_blocks:
-                        submod.compile(mode=mode, dynamic=dynamic, fullgraph=fullgraph, **kwargs)
-            # compile the whole model.
-            else:
-                model.compile(mode=mode, dynamic=dynamic, fullgraph=fullgraph, **kwargs)
-            print(f"{name} is compiled with mode={mode}, dynamic={dynamic}, fullgraph={fullgraph}.")
 
 
 class PipelineUnitGraph:

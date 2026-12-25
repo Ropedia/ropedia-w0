@@ -1,4 +1,4 @@
-import math, warnings
+import math
 import numpy as np
 import torch, torchvision, imageio, os
 import imageio.v3 as iio
@@ -28,30 +28,6 @@ class DataProcessingOperator:
         if isinstance(pipe, DataProcessingOperator):
             pipe = DataProcessingPipeline([pipe])
         return DataProcessingPipeline([self]).__rshift__(pipe)
-
-
-class DataProcessingOperatorRaw(DataProcessingOperator):
-    def __call__(self, data):
-        return data
-
-
-class ToInt(DataProcessingOperator):
-    def __call__(self, data):
-        return int(data)
-
-
-class ToFloat(DataProcessingOperator):
-    def __call__(self, data):
-        return float(data)
-
-
-class ToStr(DataProcessingOperator):
-    def __init__(self, none_value=""):
-        self.none_value = none_value
-    
-    def __call__(self, data):
-        if data is None: data = self.none_value
-        return str(data)
 
 
 class LoadImage(DataProcessingOperator):
@@ -168,14 +144,6 @@ class LoadVideo(DataProcessingOperator, FrameSamplerByRateMixin):
         return frames
 
 
-class SequencialProcess(DataProcessingOperator):
-    def __init__(self, operator=lambda x: x):
-        self.operator = operator
-        
-    def __call__(self, data):
-        return [self.operator(i) for i in data]
-
-
 class LoadGIF(DataProcessingOperator):
     def __init__(self, num_frames=81, time_division_factor=4, time_division_remainder=1, frame_processor=lambda x: x):
         self.num_frames = num_frames
@@ -243,69 +211,6 @@ class ToAbsolutePath(DataProcessingOperator):
         
     def __call__(self, data):
         return os.path.join(self.base_path, data)
-
-
-class LoadAudio(DataProcessingOperator):
-    def __init__(self, sr=16000):
-        self.sr = sr
-        import librosa
-        self.audio_loader = librosa.load
-    
-    def __call__(self, data: str):
-        input_audio, sample_rate = self.audio_loader(data, sr=self.sr)
-        return input_audio
-
-
-class LoadAudioWithTorchaudio(DataProcessingOperator, FrameSamplerByRateMixin):
-
-    def __init__(self, num_frames=121, time_division_factor=8, time_division_remainder=1, frame_rate=24, fix_frame_rate=True):
-        FrameSamplerByRateMixin.__init__(self, num_frames, time_division_factor, time_division_remainder, frame_rate, fix_frame_rate)
-        import torchaudio
-        self.audio_loader = torchaudio.load
-
-    def __call__(self, data: str):
-        try:
-            reader = self.get_reader(data)
-            num_frames = self.get_num_frames(reader)
-            duration = num_frames / self.frame_rate
-            waveform, sample_rate = self.audio_loader(data)
-            target_samples = int(duration * sample_rate)
-            current_samples = waveform.shape[-1]
-            if current_samples > target_samples:
-                waveform = waveform[..., :target_samples]
-            elif current_samples < target_samples:
-                padding = target_samples - current_samples
-                waveform = torch.nn.functional.pad(waveform, (0, padding))
-            return waveform, sample_rate
-        except:
-            warnings.warn(f"Cannot load audio in {data}. The audio will be `None`.")
-            return None
-
-
-class LoadPureAudioWithTorchaudio(DataProcessingOperator):
-
-    def __init__(self, target_sample_rate=None, target_duration=None):
-        self.target_sample_rate = target_sample_rate
-        self.target_duration = target_duration
-        self.resample = True if target_sample_rate is not None else False
-        from ropedia_w0.utils.data.audio import read_audio
-        self.audio_loader = read_audio
-
-    def __call__(self, data: str):
-        try:
-            waveform, sample_rate = self.audio_loader(data, resample=self.resample, resample_rate=self.target_sample_rate)
-            if self.target_duration is not None:
-                target_samples = int(self.target_duration * sample_rate)
-                current_samples = waveform.shape[-1]
-                if current_samples > target_samples:
-                    waveform = waveform[..., :target_samples]
-                elif current_samples < target_samples:
-                    padding = target_samples - current_samples
-                    waveform = torch.nn.functional.pad(waveform, (0, padding))
-            return waveform, sample_rate
-        except Exception as e:
-            print(f"Cannot load audio in {data} due to {e}. The audio will be `None`.")
-            return None
 
 
 class LoadHandSkeletonRender(DataProcessingOperator):

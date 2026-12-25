@@ -6,7 +6,7 @@
 <a href="https://ropedia.github.io/ropedia-w0/"><img src="https://img.shields.io/badge/Project-Website-blue" alt="Project Page"></a>
 <a href="https://youtu.be/5I3a1G-mDko"><img src="https://img.shields.io/badge/YouTube-Video-red?logo=youtube&logoColor=red" alt="YouTube Video"></a>
 <a href="https://huggingface.co/ropedia-ai/Ropedia-W0"><img src="https://img.shields.io/badge/Hugging%20Face-Model-yellow" alt="Hugging Face Model"></a>
-<a href="https://huggingface.co/spaces/hugging-apps/ropedia-w0"><img src="https://img.shields.io/badge/Hugging%20Face-Demo-yellow" alt="Hugging Face Demo"></a>
+<a href="https://huggingface.co/spaces/hugging-apps/ropedia-w0"><img src="https://img.shields.io/badge/Hugging%20Face-Demo-blueviolet" alt="Hugging Face Demo"></a>
 <a href="https://huggingface.co/datasets/ropedia-ai/Xp-Teleop"><img src="https://img.shields.io/badge/Hugging%20Face-Teleop%20Data-orange" alt="Xp-Teleop data"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-green" alt="License"></a>
 
@@ -25,11 +25,11 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 ## 📝 To-Do List
 
 - [x] Release technical report
-- [x] Release inference code (5B)
+- [x] Release inference code (5B and A14B)
 - [x] Release 5B checkpoints, pre-trained and mid-trained ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0))
+- [x] Release A14B checkpoints, pre-trained and mid-trained ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0))
 - [x] Release Xp-Teleop teleoperation data ([Hugging Face](https://huggingface.co/datasets/ropedia-ai/Xp-Teleop))
-- [x] Release post-training code (5B)
-- [ ] Release A14B checkpoints, inference and post-training code
+- [x] Release post-training code (5B and A14B)
 - [ ] Release benchmark fine-tuned checkpoints (5B and A14B on Xp-Teleop, ω-HOME, Ψ0 and GR-1)
 - [ ] Release evaluation code and benchmark data
 
@@ -37,10 +37,10 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 
 ### Prerequisites
 - **System:** Linux.
-- **Hardware:** an NVIDIA GPU with at least 40 GB of memory for the 5B model (31 GB peak at 640×480, 81 frames). The code has been verified on H200.
+- **Hardware:** an NVIDIA GPU with at least 40 GB of memory for the 5B model (31 GB peak at 640×480, 81 frames), or 80 GB for the A14B model (73 GB peak with both experts loaded). The code has been verified on H200.
 - **Software:**
   - [Conda](https://docs.anaconda.com/miniconda/install/#quick-command-line-install) with Python 3.12.
-  - An NVIDIA driver supporting CUDA 12.8. For CUDA 13 drivers see [ENVIRONMENT.md](ENVIRONMENT.md).
+  - An NVIDIA driver supporting CUDA 12.8 (for CUDA 13 drivers see the note in step 2).
   - No custom CUDA extensions are needed; attention uses PyTorch SDPA.
 
 ### Installation Steps
@@ -56,9 +56,14 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
     pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
     pip install -r requirements.txt
     ```
-3. Download the Wan2.2-TI2V-5B base model (the full repository):
+    - **CUDA 13 drivers (>= 580):** install the default PyPI wheels instead (`pip install torch==2.13.0 torchvision==0.28.0`), then `pip install -r requirements.txt`.
+    - Install into a fresh environment (a venv works the same way). Swapping torch inside an existing one can leave two cuDNN versions behind, and the first convolution then fails with `CUDNN_STATUS_NOT_INITIALIZED`.
+    - Check: `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`.
+    - Tested on H200 with driver 570 / CUDA 12.8 (torch 2.11.0+cu128, transformers 5.13.1, safetensors 0.8.0, numpy 2.4.6).
+3. Download the base model (the full repository). The 5B model needs Wan2.2-TI2V-5B, the A14B model needs Wan2.2-I2V-A14B:
     ```sh
-    hf download Wan-AI/Wan2.2-TI2V-5B --local-dir models/Wan2.2-TI2V-5B
+    hf download Wan-AI/Wan2.2-TI2V-5B --local-dir models/Wan2.2-TI2V-5B      # for w0-5b-*
+    hf download Wan-AI/Wan2.2-I2V-A14B --local-dir models/Wan2.2-I2V-A14B    # for w0-a14b-*
     ```
     Any other location works with `--base_model_dir` (or `BASE_MODEL_DIR` for the scripts).
 
@@ -66,26 +71,33 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 
 The Ropedia W0 checkpoints are hosted on Hugging Face at [`ropedia-ai/Ropedia-W0`](https://huggingface.co/ropedia-ai/Ropedia-W0). Download them to `weights/` (or pass their paths to the scripts below):
 ```sh
-hf download ropedia-ai/Ropedia-W0 --local-dir weights                                   # both checkpoints
-hf download ropedia-ai/Ropedia-W0 w0-5b-midtrain.safetensors --local-dir weights        # mid-trained only
+hf download ropedia-ai/Ropedia-W0 w0-5b-midtrain.safetensors --local-dir weights             # 5B, 10 GB
+hf download ropedia-ai/Ropedia-W0 w0-a14b-midtrain-high.safetensors w0-a14b-midtrain-low.safetensors --local-dir weights   # A14B, 57 GB
 ```
 
 | Model | Parameters | Training data | Resolution | File |
 |---|---|---|---|---|
 | Ropedia W0 5B (mid-trained) | 5B | human + robot video | 640×480, 81 frames | `w0-5b-midtrain.safetensors` |
 | Ropedia W0 5B (pre-trained) | 5B | human egocentric video | 640×480, 81 frames | `w0-5b-pretrain.safetensors` |
+| Ropedia W0 A14B (mid-trained) | 14B × 2 experts | human + robot video | 640×480, 81 frames | `w0-a14b-midtrain-high.safetensors` + `w0-a14b-midtrain-low.safetensors` |
+| Ropedia W0 A14B (pre-trained) | 14B × 2 experts | human egocentric video | 640×480, 81 frames | `w0-a14b-pretrain-high.safetensors` + `w0-a14b-pretrain-low.safetensors` |
+
+The A14B model is a mixture of two experts, as in Wan2.2-I2V-A14B: the high-noise expert runs the early denoising steps and the low-noise expert the late ones, so every A14B run loads one `-high` and one `-low` file.
 
 ## 🚀 Inference
 Run inference on one clip with the provided script. [`examples/`](examples/README.md) ships 18 ready-to-run clips from Xp-Teleop, ω-HOME, AgiBot World, GR-1 and human egocentric video (Xperience-10M, EgoDex, OpenAoE):
 ```bash
+# 5B
 CFG=3.0 FPS=30 bash scripts/run_single_case_5b.sh examples/xp_teleop_playdoh_tub weights/w0-5b-midtrain.safetensors outputs/playdoh_tub
+# A14B: high-noise expert, then low-noise expert
+CFG=3.0 FPS=30 bash scripts/run_single_case_a14b.sh examples/xp_teleop_playdoh_tub weights/w0-a14b-midtrain-high.safetensors weights/w0-a14b-midtrain-low.safetensors outputs/playdoh_tub_a14b
 # robot clips: CFG=3.0 FPS=30 (GR-1 clips also NUM_FRAMES=49 FPS=10); human clips: the defaults (cfg 5.0, fps 16)
 ```
 A clip directory holds `video.mp4` (its first frame conditions the model), `data.npz` (camera intrinsics and camera-to-world poses), `skeleton.mp4` (the rendered skeleton condition) and `prompt.txt`. To render `skeleton.mp4` from human hand keypoints, run `python tools/render_skeleton.py [CLIP_DIR]`.
 
-The script runs `inference_5b.py` with the following arguments:
+The scripts run `inference.py` with the following arguments (`--model a14b` adds `--ckpt2 [LOW_CKPT]`):
 ```bash
-python inference_5b.py \
+python inference.py --model 5b \
     --video [CLIP_DIR]/video.mp4 \
     --camera_params [CLIP_DIR]/data.npz \
     --skeleton_video [CLIP_DIR]/skeleton.mp4 \
@@ -109,8 +121,10 @@ python inference_5b.py \
 - `--cfg_scale`, `--num_inference_steps`, `--seed`: sampling settings; we use 50 steps, seed 0, and cfg 5.0 on human video / 3.0 on robot data.
 
 📦 Checkpoints
-- `--ckpt`: the Ropedia W0 checkpoint (a full DiT state dict, `--ckpt_type full`).
-- `--base_model_dir`: local download of Wan-AI/Wan2.2-TI2V-5B (default `models/Wan2.2-TI2V-5B`).
+- `--ckpt`: the Ropedia W0 checkpoint (a full DiT state dict, `--ckpt_type full`). For A14B this is the high-noise expert and `--ckpt2` the low-noise expert.
+- `--base_model_dir`: local download of the base repository (default `models/Wan2.2-TI2V-5B` for 5B, `models/Wan2.2-I2V-A14B` for A14B).
+- `--camera_in_dim` / `--skeleton_in_dim`: 96 / 48 for 5B and 32 / 16 for A14B (the defaults of each CLI; they follow the latent channels of the respective VAE).
+- A14B only: `--switch_boundary` (default 0.9) is the point in the timestep range where sampling hands over from the high-noise to the low-noise expert, and `--max_prompt_tokens` (default 320) truncates long prompts, which otherwise degrade the A14B output.
 
 #### Input Format
 A clip directory holds:
@@ -122,19 +136,19 @@ A clip directory holds:
 | `skeleton.mp4` | Skeleton condition video on a black background, frame-aligned with `video.mp4`. For human hands, store `hand_kp` (T,2,21,2) pixel keypoints in `data.npz` and run `python tools/render_skeleton.py [CLIP_DIR]`. |
 | `prompt.txt` | Text prompt. |
 
-Batch inference over a CSV (`--data_root`, `--metadata`, `--idx`) loads the model once per process; see `python inference_5b.py --help`.
+Batch inference over a CSV (`--data_root`, `--metadata`, `--idx`) loads the model once per process; see `python inference.py --model 5b --help` or `python inference.py --model a14b --help`.
 
 ## 🔧 Post-training
 
-`train.py` fine-tunes a released 5B checkpoint on a metadata CSV: full-parameter flow-matching SFT of the DiT with the camera and skeleton conditions (lr 1e-5, AdamW, bf16, gradient checkpointing, 1 clip per GPU). At 640×480, 81 frames it peaks at about 62 GB on one GPU and 72 GB per GPU on 8 GPUs.
+`train.py` fine-tunes a released checkpoint on your own clips (full-parameter training of the DiT):
 
 ```bash
-# your own clips, described by a CSV; 8 GPUs by default, GPUS=0 for a single GPU
+# 5B; 8 GPUs by default, GPUS=0 for a single GPU (about 62 GB)
 CKPT=weights/w0-5b-midtrain.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data/metadata.csv \
   OUT=runs/my_finetune_5b EPOCHS=5 bash scripts/train_5b.sh
 ```
 
-The saved `step-N.safetensors` load with `inference_5b.py --ckpt`. [`POST_TRAINING.md`](POST_TRAINING.md) describes the data format and the training options.
+[`docs/post_training.md`](docs/post_training.md) describes the data format, the options and A14B training. The saved checkpoints have the format of the released ones.
 
 ## ⚖️ License
 

@@ -1,0 +1,28 @@
+# DeepSpeed ZeRO-2 (no offload), one node, for full-parameter training of one A14B expert.
+# bf16 weights 28 GB + gradients 28 GB + fp32 Adam 112 GB do not fit one GPU with plain DDP; ZeRO-2 shards the
+# gradients and optimizer state over the 8 ranks (about 32 GB per GPU before activations). Gradient clipping 1.0.
+# The 5B model trains with plain DDP (accelerate launch --multi_gpu --mixed_precision bf16) and needs no config file.
+compute_environment: LOCAL_MACHINE
+debug: false
+deepspeed_config:
+  gradient_accumulation_steps: 1
+  gradient_clipping: 1.0
+  offload_optimizer_device: none
+  offload_param_device: none
+  zero3_init_flag: false
+  zero_stage: 2
+  deepspeed_multinode_launcher: standard
+distributed_type: DEEPSPEED
+downcast_bf16: 'no'
+enable_cpu_affinity: false
+machine_rank: 0
+main_training_function: main
+mixed_precision: bf16
+num_machines: 1
+num_processes: 8
+rdzv_backend: static
+same_network: true
+tpu_env: []
+tpu_use_cluster: false
+tpu_use_sudo: false
+use_cpu: false

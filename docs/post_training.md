@@ -1,8 +1,8 @@
 # Post-training (fine-tuning)
 
-Fine-tune the released 5B checkpoints on your own clips. All DiT weights are trained, including the camera and skeleton condition layers; the text encoder and the VAE stay frozen. A14B support will follow with the A14B checkpoints.
+Fine-tune the released checkpoints on your own clips. All DiT weights are trained, including the camera and skeleton condition layers; the text encoder and the VAE stay frozen.
 
-Set up the environment, the base model and the weights as described in the [README](README.md); training needs no extra packages.
+Set up the environment, the base model and the weights as described in the [README](../README.md); 5B training needs no extra packages, A14B training also needs DeepSpeed (`pip install deepspeed==0.19.5`).
 
 ## Data
 
@@ -39,31 +39,40 @@ These are the same files as for inference; the clip folders in `examples/` show 
 ## Train
 
 ```bash
-# 8 GPUs, 1 clip per GPU; add GPUS=0 to run on a single GPU
+# 5B: 8 GPUs, 1 clip per GPU; add GPUS=0 to run on a single GPU
 CKPT=weights/w0-5b-midtrain.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data/metadata.csv \
   OUT=runs/my_finetune_5b EPOCHS=5 bash scripts/train_5b.sh
+
+# A14B: the two experts are trained separately, on 8 GPUs each
+EXPERT=high CKPT=weights/w0-a14b-midtrain-high.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data/metadata.csv \
+  OUT=runs/my_finetune_a14b_high EPOCHS=5 bash scripts/train_a14b.sh
+EXPERT=low CKPT=weights/w0-a14b-midtrain-low.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data/metadata.csv \
+  OUT=runs/my_finetune_a14b_low EPOCHS=5 bash scripts/train_a14b.sh
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `EXPERT` | required for A14B | `high` or `low`; `CKPT` must be the matching expert |
 | `CKPT` | required | Checkpoint to start from: a released one or a `step-N.safetensors` of an earlier run |
 | `DATA_ROOT`, `META` | required | Data folder and CSV |
 | `OUT` | required | Output folder |
 | `EPOCHS` | 1 | Passes over the CSV |
 | `SAVE_STEPS` | 500 | Save a checkpoint every N steps; the last step is always saved |
 | `LR` | 1e-5 | Learning rate |
+| `COND_LR` | 5B: same as `LR`; A14B: 1e-4 | Learning rate of the camera and skeleton condition layers |
 | `NUM_FRAMES` | 81 | Frames per clip (4k+1) |
 | `GPUS` | 0,1,2,3,4,5,6,7 | GPUs to use |
-| `BASE_MODEL_DIR` | `models/Wan2.2-TI2V-5B` | Wan2.2-TI2V-5B download |
+| `BASE_MODEL_DIR` | `models/Wan2.2-TI2V-5B` / `models/Wan2.2-I2V-A14B` | Base model download |
 | `EXTRA` | | Further `train.py` flags, see `python train.py --help` |
 
-- **Memory:** about 62 GB on one GPU, about 72 GB per GPU on 8 GPUs (640x480, 81 frames, measured on H200).
+- **Memory:** 5B takes about 62 GB on one GPU and about 72 GB per GPU on 8 GPUs (640x480, 81 frames, measured on H200). A14B takes about 97 GB per GPU on 8 GPUs (DeepSpeed ZeRO-2).
 - **Interrupted runs:** the optimizer state is not saved. To continue, pass the last `step-N.safetensors` as `CKPT` and use a new `OUT`.
 
 ## Use the result
 
-Each `step-N.safetensors` is a complete checkpoint in the format of the released weights (about 10 GB):
+Each `step-N.safetensors` is a complete checkpoint in the format of the released weights (5B: about 10 GB, A14B: about 29 GB per expert):
 
 ```bash
 CFG=3.0 FPS=30 bash scripts/run_single_case_5b.sh [CLIP_DIR] runs/my_finetune_5b/step-N.safetensors outputs/my_clip
+CFG=3.0 FPS=30 bash scripts/run_single_case_a14b.sh [CLIP_DIR] runs/my_finetune_a14b_high/step-N.safetensors runs/my_finetune_a14b_low/step-N.safetensors outputs/my_clip_a14b
 ```

@@ -173,27 +173,6 @@ class Resample(nn.Module):
                     feat_idx[0] += 1
         return x, feat_cache, feat_idx
 
-    def init_weight(self, conv):
-        conv_weight = conv.weight
-        nn.init.zeros_(conv_weight)
-        c1, c2, t, h, w = conv_weight.size()
-        one_matrix = torch.eye(c1, c2)
-        init_matrix = one_matrix
-        nn.init.zeros_(conv_weight)
-        conv_weight.data[:, :, 1, 0, 0] = init_matrix
-        conv.weight.data.copy_(conv_weight)
-        nn.init.zeros_(conv.bias.data)
-
-    def init_weight2(self, conv):
-        conv_weight = conv.weight.data
-        nn.init.zeros_(conv_weight)
-        c1, c2, t, h, w = conv_weight.size()
-        init_matrix = torch.eye(c1 // 2, c2)
-        conv_weight[:c1 // 2, :, -1, 0, 0] = init_matrix
-        conv_weight[c1 // 2:, :, -1, 0, 0] = init_matrix
-        conv.weight.data.copy_(conv_weight)
-        nn.init.zeros_(conv.bias.data)
-
 
 
 def patchify(x, patch_size):
@@ -1247,22 +1226,6 @@ class WanVideoVAE(nn.Module):
         return videos
 
 
-    def encode_framewise(self, videos, device):
-        hidden_states = []
-        for i in range(videos.shape[2]):
-            hidden_states.append(self.single_encode(videos[:, :, i:i+1], device))
-        hidden_states = torch.concat(hidden_states, dim=2)
-        return hidden_states
-    
-
-    def decode_framewise(self, hidden_states, device):
-        video = []
-        for i in range(hidden_states.shape[2]):
-            video.append(self.single_decode(hidden_states[:, :, i:i+1], device))
-        video = torch.concat(video, dim=2)
-        return video
-
-
     @staticmethod
     def state_dict_converter():
         return WanVideoVAEStateDictConverter()
@@ -1272,14 +1235,6 @@ class WanVideoVAEStateDictConverter:
 
     def __init__(self):
         pass
-
-    def from_civitai(self, state_dict):
-        state_dict_ = {}
-        if 'model_state' in state_dict:
-            state_dict = state_dict['model_state']
-        for name in state_dict:
-            state_dict_['model.' + name] = state_dict[name]
-        return state_dict_
 
 
 class VideoVAE38_(VideoVAE_):
