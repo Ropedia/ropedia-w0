@@ -1,0 +1,9 @@
+# Scoring dependencies (separate from the model environment; torch is installed separately, CPU is fine for score_f40.py).
+numpy
+opencv-python-headless
+scikit-image
+imageio
+imageio-ffmpeg
+lpips==0.1.4
+piq==0.8.0          # GR-1 scorer (score_gr1.py) only
+# tools/eval/egocentric/ needs more (mediapipe, DA3-Streaming, VBench); see its README.

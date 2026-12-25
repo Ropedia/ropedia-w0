@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 - [x] Release Xp-Teleop teleoperation data ([Hugging Face](https://huggingface.co/datasets/ropedia-ai/Xp-Teleop))
 - [x] Release post-training code (5B and A14B)
 - [x] Release benchmark fine-tuned checkpoints, 5B and A14B on Xp-Teleop, ω-HOME, Ψ0 and GR-1 ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0-Finetuned))
-- [ ] Release evaluation code and benchmark data
+- [x] Release evaluation code and benchmark data ([Hugging Face](https://huggingface.co/datasets/ropedia-ai/Ropedia-W0-Benchmarks))
 
 ## 🛠️ Installation
 
@@ -119,6 +119,7 @@ python inference.py --model 5b \
 - `--start_frame`: first frame of the window in the source video (default 0).
 - `--fps`: frame rate of the written videos (16 for human egocentric data, 30 for robot data).
 - `--cfg_scale`, `--num_inference_steps`, `--seed`: sampling settings; we use 50 steps, seed 0, and cfg 5.0 on human video / 3.0 on robot data.
+- `--chain` (CSV mode): long videos from consecutive windows, each starting from the last generated frame of the previous one; see [`docs/benchmarks.md`](docs/benchmarks.md#long-rollouts).
 
 📦 Checkpoints
 - `--ckpt`: the Ropedia W0 checkpoint (a full DiT state dict, `--ckpt_type full`). For A14B this is the high-noise expert and `--ckpt2` the low-noise expert.
@@ -149,6 +150,10 @@ CKPT=weights/w0-5b-midtrain.safetensors DATA_ROOT=$PWD/my_data META=$PWD/my_data
 ```
 
 [`docs/post_training.md`](docs/post_training.md) describes the data format, the options and A14B training. The saved checkpoints have the format of the released ones.
+
+## 📊 Evaluation
+
+[`docs/benchmarks.md`](docs/benchmarks.md) shows how to run and score a checkpoint on Xp-Teleop, ω-HOME, Ψ0, AgiBot World, GR-1 and the human egocentric test set.
 
 ## ⚖️ License
 
