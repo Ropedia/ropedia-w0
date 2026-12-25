@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 - [x] Release A14B checkpoints, pre-trained and mid-trained ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0))
 - [x] Release Xp-Teleop teleoperation data ([Hugging Face](https://huggingface.co/datasets/ropedia-ai/Xp-Teleop))
 - [x] Release post-training code (5B and A14B)
-- [ ] Release benchmark fine-tuned checkpoints (5B and A14B on Xp-Teleop, ω-HOME, Ψ0 and GR-1)
+- [x] Release benchmark fine-tuned checkpoints, 5B and A14B on Xp-Teleop, ω-HOME, Ψ0 and GR-1 ([Hugging Face](https://huggingface.co/ropedia-ai/Ropedia-W0-Finetuned))
 - [ ] Release evaluation code and benchmark data
 
 ## 🛠️ Installation
