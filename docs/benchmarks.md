@@ -20,7 +20,7 @@ All benchmarks use 640×480, 50 steps and seed 0, and the first frame conditions
 
 ## 1. Rebuild the third-party videos
 
-`teleop/` is complete. The other folders come without the RGB videos, which we do not redistribute (`egocentric/` also without hands and cameras); one script per folder downloads the source files and rebuilds the clips, see [`tools/data_rebuild/`](tools/data_rebuild/README.md):
+`teleop/` is complete. The other folders come without the RGB videos, which we do not redistribute (`egocentric/` also without hands and cameras); one script per folder downloads the source files and rebuilds the clips, see [`tools/data_rebuild/`](../tools/data_rebuild/README.md):
 
 ```bash
 python tools/data_rebuild/omega_home.py --src <download folder> --dst <omega_home folder> --download --workers 16
