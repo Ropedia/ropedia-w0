@@ -22,6 +22,15 @@ https://github.com/user-attachments/assets/5c870c18-7bab-4433-91df-1da36e50c90c
 - **Performance: State of the Art Across Embodiments.** Leading results on five robot benchmarks and held-out human videos, spanning zero-shot, few-shot, and full-data post-training settings.
 - **Applications: From Prediction to Interaction and Planning.** Supports real-time, minute-long interactive VR rollouts through distillation, alongside policy evaluation, model-based planning, and world-action modeling.
 
+## 🤗 Models and Data
+
+| Repository | What it is | Use it to |
+|---|---|---|
+| [Ropedia-W0](https://huggingface.co/ropedia-ai/Ropedia-W0) | Base models (5B and A14B), pre-trained and mid-trained | Run inference, or fine-tune on your own robot |
+| [Ropedia-W0-Finetuned](https://huggingface.co/ropedia-ai/Ropedia-W0-Finetuned) | Models fine-tuned on Xp-Teleop, ω-HOME, Ψ0 and GR-1 | Run or evaluate on these benchmarks directly |
+| [Ropedia-W0-Benchmarks](https://huggingface.co/datasets/ropedia-ai/Ropedia-W0-Benchmarks) | Processed benchmark data | Reproduce the evaluation |
+| [Xp-Teleop](https://huggingface.co/datasets/ropedia-ai/Xp-Teleop) | Our G1 teleoperation dataset | Train or build your own benchmark |
+
 ## 📝 To-Do List
 
 - [x] Release technical report
