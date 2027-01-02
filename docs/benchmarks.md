@@ -63,6 +63,8 @@ With `--chain`, consecutive rows of a CSV form one long video: each window start
 | `omega_home/long32s/` (≈32 s) | 12 | `--chain --chain_len 12 --chain_seed_increment` | `tools/eval/score_long.py`, all 961 frames |
 | `teleop/long30s/` (≈30 s) | 11 | `--chain --chain_len 11` | `tools/eval/score_f40.py`, per window |
 
+The `omega_home/long32s/` sequences come from episodes of the training split, so use them only for models that were not fine-tuned on the full ω-HOME training split. The `teleop/long30s/` sequences come from held-out takes.
+
 ```bash
 python inference.py --model 5b --data_root <omega_home folder> --metadata <sequence.csv> --idx $(seq -s, 0 11) \
   --chain --chain_len 12 --chain_seed_increment --ckpt weights/w0-5b-midtrain.safetensors \
