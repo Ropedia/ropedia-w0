@@ -86,11 +86,6 @@
    "src": "media/lib/emb16"
   },
   {
-   "name": "Human · EgoDemo",
-   "task": "Replace a bedside lamp bulb",
-   "src": "media/lib/emb17"
-  },
-  {
    "name": "Human · OpenAOE",
    "task": "Fold a paper towel",
    "src": "media/lib/emb18"
